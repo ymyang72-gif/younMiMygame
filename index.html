@@ -1,0 +1,705 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>🍤 새우깡 팡팡</title>
+  <!-- MediaPipe 카메라 유틸리티와 손 인식 라이브러리 (지정된 버전 그대로 사용) -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils@0.3.1675466862/camera_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js" crossorigin="anonymous"></script>
+  <style>
+    /* 전체 화면 기본 스타일 */
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background-color: #1e293b; /* 어두운 남색 배경 */
+      color: #ffffff;
+      font-family: 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      padding: 16px;
+    }
+
+    /* 게임 화면(캔버스와 오버레이)을 감싸는 상자 */
+    .game-container {
+      position: relative;
+      width: 640px;
+      height: 480px;
+      max-width: 100%;
+      border-radius: 20px;
+      overflow: hidden;
+      box-shadow: 0 20px 40px rgba(0, 0, 0, 0.5);
+      background-color: #0f172a;
+      border: 4px solid #334155;
+    }
+
+    /* 캔버스: 비율을 유지하면서 모바일 화면에서도 잘 맞게 표시 */
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
+    /* 실제 웹캠 영상을 담는 video 태그는 화면에서 숨김 (캔버스에 그려줄 거라서) */
+    #webcam {
+      display: none;
+    }
+
+    /* 시작 화면 / 결과 화면 / 에러 화면을 덮는 반투명 레이어 */
+    .overlay {
+      position: absolute;
+      inset: 0;
+      background-color: rgba(15, 23, 42, 0.78);
+      backdrop-filter: blur(4px);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 24px;
+      gap: 18px;
+      z-index: 10;
+    }
+
+    .overlay.hidden {
+      display: none;
+    }
+
+    .title {
+      font-size: 46px;
+      font-weight: 900;
+      color: #fde047; /* 노란색 */
+      text-shadow: 0 4px 12px rgba(0, 0, 0, 0.6);
+    }
+
+    .subtitle {
+      font-size: 18px;
+      color: #e2e8f0;
+      line-height: 1.5;
+    }
+
+    .score-result {
+      font-size: 36px;
+      font-weight: 800;
+      color: #ffffff;
+    }
+
+    .best-score {
+      font-size: 22px;
+      font-weight: 700;
+      color: #94a3b8;
+    }
+
+    .new-record {
+      font-size: 26px;
+      font-weight: 900;
+      color: #4ade80;
+      animation: pop 0.6s infinite alternate;
+    }
+
+    @keyframes pop {
+      from { transform: scale(1); }
+      to { transform: scale(1.1); }
+    }
+
+    /* 시작 / 다시 하기 버튼 */
+    .btn {
+      background: linear-gradient(135deg, #facc15, #f59e0b);
+      color: #1e293b;
+      border: none;
+      border-radius: 999px;
+      padding: 14px 42px;
+      font-size: 24px;
+      font-weight: 900;
+      cursor: pointer;
+      box-shadow: 0 6px 20px rgba(250, 204, 21, 0.4);
+      transition: transform 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    .btn:hover {
+      transform: translateY(-2px) scale(1.03);
+      box-shadow: 0 10px 24px rgba(250, 204, 21, 0.55);
+    }
+
+    .btn:active {
+      transform: translateY(1px) scale(0.98);
+    }
+
+    .error-text {
+      font-size: 20px;
+      font-weight: 700;
+      color: #fca5a5;
+      line-height: 1.6;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="game-container">
+    <!-- 숨겨진 웹캠 비디오 -->
+    <video id="webcam" playsinline></video>
+
+    <!-- 게임이 그려질 640x480 캔버스 -->
+    <canvas id="canvas" width="640" height="480"></canvas>
+
+    <!-- 1. 시작 화면 -->
+    <div id="startScreen" class="overlay">
+      <div class="title">🍤 새우깡 팡팡</div>
+      <div class="subtitle">
+        검지 손가락 끝으로 <b>🍤</b>(+1점)와 <b>🍎🍌🍇🍓</b> 과일(+3점)을 잡으세요!<br>
+        과일을 잡으면 영어 이름을 말해줘요. <b>💣</b>는 -1점! (제한시간 30초)<br>
+        <b>왼손바닥</b>으로 화면을 왼쪽→오른쪽으로 쓸면 화면이 싹 초기화돼요!
+      </div>
+      <button id="startBtn" class="btn">시작</button>
+    </div>
+
+    <!-- 2. 결과 화면 -->
+    <div id="endScreen" class="overlay hidden">
+      <div id="finalScoreText" class="score-result">끝! 내 점수: 0</div>
+      <div id="newRecordText" class="new-record" style="display: none;">🎉 신기록!</div>
+      <div id="bestScoreText" class="best-score">최고 점수: 0</div>
+      <button id="restartBtn" class="btn">다시 하기</button>
+    </div>
+
+    <!-- 3. 카메라 에러 화면 -->
+    <div id="errorScreen" class="overlay hidden">
+      <div class="error-text">
+        카메라를 켤 수 없어요.<br>
+        주소창의 자물쇠에서 카메라를 허용해 주세요
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================
+    // 1. 게임 설정 값 (나중에 숫자나 이모지를 쉽게 바꿀 수 있어요!)
+    // =========================================================
+    const GOOD = "🍤";         // 잡으면 +1점인 좋은 아이템
+    const FRUITS = [           // 잡으면 +3점 & 영어 이름을 말해주는 과일 목록
+      { emoji: "🍎", word: "apple" },
+      { emoji: "🍌", word: "banana" },
+      { emoji: "🍇", word: "grape" },
+      { emoji: "🍓", word: "strawberry" },
+      { emoji: "🍉", word: "watermelon" },
+      { emoji: "🍊", word: "orange" },
+      { emoji: "🍑", word: "peach" }
+    ];
+    const BAD = "💣";          // 닿으면 -1점인 나쁜 아이템
+    const FRUIT_CHANCE = 0.25; // 과일이 나올 확률 (25%)
+    const BAD_CHANCE = 0.25;   // 나쁜 아이템(폭탄)이 나올 확률 (25%)
+    const FRUIT_SCORE = 3;     // 과일을 잡았을 때 오르는 점수
+    const GAME_TIME = 30;      // 게임 제한시간 (초)
+    const SPAWN = 0.8;         // 아이템이 떨어지는 간격 (0.8초마다 하나씩)
+    const SPEED = 3.5;         // 처음 떨어지는 속도 (픽셀/프레임)
+    const MAX_SPEED_MULT = 1.8; // 30초가 끝날 때쯤 속도 배수 (처음의 1.8배)
+    const HIT_DIST = 45;       // 손가락과 아이템이 닿았다고 판정하는 거리 (45 이하)
+    const SWIPE_DIST = 180;    // 왼손바닥으로 쓸어서 초기화하는 최소 이동 거리 (픽셀)
+    const BEST_SCORE_KEY = "shrimp_pang_best_score"; // 최고 점수 저장 이름
+
+    // =========================================================
+    // 2. HTML 요소 가져오기
+    // =========================================================
+    const videoEl = document.getElementById("webcam");
+    const canvasEl = document.getElementById("canvas");
+    const ctx = canvasEl.getContext("2d");
+
+    const startScreen = document.getElementById("startScreen");
+    const endScreen = document.getElementById("endScreen");
+    const errorScreen = document.getElementById("errorScreen");
+    const startBtn = document.getElementById("startBtn");
+    const restartBtn = document.getElementById("restartBtn");
+    const finalScoreText = document.getElementById("finalScoreText");
+    const bestScoreText = document.getElementById("bestScoreText");
+    const newRecordText = document.getElementById("newRecordText");
+
+    // =========================================================
+    // 3. 게임 상태 변수
+    // =========================================================
+    let gameState = "ready";   // "ready"(시작 전), "playing"(게임 중), "end"(끝)
+    let score = 0;             // 현재 점수
+    let bestScore = loadBestScore(); // 저장된 최고 점수 불러오기
+    let timeLeft = GAME_TIME;  // 남은 시간 (초)
+    let spawnTimer = 0;        // 아이템 생성 타이머 (초)
+    let lastFrameTime = 0;     // 이전 프레임 시간 (밀리초)
+
+    let fingerPos = null;      // 검지 손가락 끝 위치 { x, y } (손이 안 보이면 null)
+    let items = [];            // 떨어지는 아이템 목록
+    let popups = [];           // "+1", "-1" 떠오르는 글자 목록
+    let targetFruit = null;    // 이번 게임의 미션 과일 { emoji, word }
+
+    // 왼손바닥 스와이프(쓸기) 감지용 변수
+    let swipeStartX = null;    // 쓸기 시작한 X 좌표
+    let swipeStartTime = 0;    // 쓸기 시작한 시간
+    let swipeCooldown = 0;     // 연속으로 초기화되는 것을 막는 쿨타임
+
+    // Web Audio API용 오디오 컨텍스트 변수
+    let audioCtx = null;
+
+    // 소리 재생 준비 (버튼 클릭 시 브라우저 보안 해제)
+    function initAudio() {
+      if (!audioCtx) {
+        const AudioContext = window.AudioContext || window.webkitAudioContext;
+        if (AudioContext) {
+          audioCtx = new AudioContext();
+        }
+      }
+      if (audioCtx && audioCtx.state === "suspended") {
+        audioCtx.resume();
+      }
+    }
+
+    // 짧은 비프음을 내는 함수 (freq: 높이, duration: 길이, type: 소리 모양)
+    function playBeep(freq, duration, type = "sine") {
+      try {
+        if (!audioCtx) return;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+
+        // 소리가 뚝 끊기지 않고 부드럽게 작아지게 설정
+        gain.gain.setValueAtTime(0.2, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+
+        osc.start();
+        osc.stop(audioCtx.currentTime + duration);
+      } catch (e) {
+        // 소리 재생에 실패해도 게임이 멈추지 않도록 무시
+      }
+    }
+
+    // 0.5초 동안 박수 소리를 내는 함수 (Web Audio API 화이트 노이즈 사용)
+    function playClapSound() {
+      try {
+        if (!audioCtx) return;
+        const duration = 0.5; // 0.5초
+        const now = audioCtx.currentTime;
+
+        // 0.5초 동안 3번 빠르게 짝-짝-짝 박수 치는 효과
+        const clapTimes = [0, 0.14, 0.28];
+        clapTimes.forEach((offset) => {
+          const startTime = now + offset;
+          const burstLen = 0.14;
+          const bufferSize = Math.floor(audioCtx.sampleRate * burstLen);
+          const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+          const data = buffer.getChannelData(0);
+
+          // 무작위 노이즈 채우기
+          for (let i = 0; i < bufferSize; i++) {
+            data[i] = Math.random() * 2 - 1;
+          }
+
+          const noise = audioCtx.createBufferSource();
+          noise.buffer = buffer;
+
+          // 손뼉 소리에 가깝게 중간 음역대만 통과시키는 필터
+          const filter = audioCtx.createBiquadFilter();
+          filter.type = "bandpass";
+          filter.frequency.setValueAtTime(1200, startTime);
+          filter.Q.setValueAtTime(0.8, startTime);
+
+          const gain = audioCtx.createGain();
+          gain.gain.setValueAtTime(0.5, startTime);
+          gain.gain.exponentialRampToValueAtTime(0.01, startTime + burstLen);
+
+          noise.connect(filter);
+          filter.connect(gain);
+          gain.connect(audioCtx.destination);
+
+          noise.start(startTime);
+          noise.stop(startTime + burstLen);
+        });
+      } catch (e) {
+        // 소리 재생에 실패해도 게임이 멈추지 않도록 무시
+      }
+    }
+
+    // 글자를 목소리로 읽어주는 함수 (Web Speech API 사용)
+    function speakWord(word) {
+      try {
+        if (!("speechSynthesis" in window)) return;
+        // 이전에 말하던 것이 있으면 취소하고 바로 새 단어 말하기
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(word);
+        utter.lang = "en-US"; // 영어 발음
+        utter.rate = 1.1;     // 약간 경쾌한 속도
+        window.speechSynthesis.speak(utter);
+      } catch (e) {
+        // 음성 재생에 실패해도 게임이 멈추지 않도록 무시
+      }
+    }
+
+    // =========================================================
+    // 5. 최고 점수 저장/불러오기 (try-catch로 안전하게!)
+    // =========================================================
+    function loadBestScore() {
+      try {
+        const saved = localStorage.getItem(BEST_SCORE_KEY);
+        return saved ? parseInt(saved, 10) || 0 : 0;
+      } catch (e) {
+        // 저장소를 쓸 수 없는 환경이어도 게임이 멈추지 않게 0 반환
+        return 0;
+      }
+    }
+
+    function saveBestScore(newScore) {
+      try {
+        localStorage.setItem(BEST_SCORE_KEY, String(newScore));
+      } catch (e) {
+        // 저장이 실패해도 게임이 멈추지 않도록 무시
+      }
+    }
+
+    // =========================================================
+    // 6. 게임 시작 / 종료 함수
+    // =========================================================
+    function startGame() {
+      initAudio(); // 버튼 누를 때 오디오 켜기
+      score = 0;
+      timeLeft = GAME_TIME;
+      spawnTimer = 0;
+      items = [];
+      popups = [];
+      swipeStartX = null;
+      swipeCooldown = 0;
+      lastFrameTime = performance.now();
+      // 게임 시작 시 미션 과일 무작위 선택
+      targetFruit = FRUITS[Math.floor(Math.random() * FRUITS.length)];
+      gameState = "playing";
+
+      startScreen.classList.add("hidden");
+      endScreen.classList.add("hidden");
+      // 미션 안내 팝업 표시
+      addPopup(canvasEl.width / 2, canvasEl.height / 2, `미션: ${targetFruit.emoji} ${targetFruit.word}!`, "#4ade80");
+    }
+
+    function endGame() {
+      gameState = "end";
+      finalScoreText.textContent = `끝! 내 점수: ${score}`;
+
+      // 신기록인지 확인
+      if (score > bestScore) {
+        bestScore = score;
+        saveBestScore(bestScore);
+        newRecordText.style.display = "block";
+      } else {
+        newRecordText.style.display = "none";
+      }
+
+      bestScoreText.textContent = `최고 점수: ${bestScore}`;
+      endScreen.classList.remove("hidden");
+    }
+
+    startBtn.addEventListener("click", startGame);
+    restartBtn.addEventListener("click", startGame);
+
+    // =========================================================
+    // 7. 아이템 생성 & 점수 글자(+1, -1) 생성 함수
+    // =========================================================
+    function spawnItem() {
+      // 확률에 따라 폭탄(25%), 여러 가지 과일(25%), 새우깡(50%) 중 하나 생성
+      const r = Math.random();
+      let type = "good";
+      let emoji = GOOD;
+      let word = "";
+
+      if (r < BAD_CHANCE) {
+        type = "bad";
+        emoji = BAD;
+      } else if (r < BAD_CHANCE + FRUIT_CHANCE) {
+        type = "fruit";
+        // FRUITS 목록에서 무작위로 과일 하나 고르기
+        const fruit = FRUITS[Math.floor(Math.random() * FRUITS.length)];
+        emoji = fruit.emoji;
+        word = fruit.word;
+      }
+
+      const margin = 40; // 화면 양쪽 끝에 너무 붙지 않도록 여유 공간
+
+      items.push({
+        x: margin + Math.random() * (canvasEl.width - margin * 2),
+        y: -30, // 화면 위쪽 바깥에서 시작
+        emoji: emoji,
+        type: type,
+        word: word
+      });
+    }
+
+    function addPopup(x, y, text, color) {
+      popups.push({
+        x: x,
+        y: y,
+        text: text,
+        color: color,
+        life: 0.7, // 0.7초 동안 보였다가 사라짐
+        maxLife: 0.7
+      });
+    }
+
+    // 왼손바닥으로 화면을 왼쪽→오른쪽으로 쓸었을 때 화면 전체 초기화
+    function clearScreenBySwipe() {
+      items = [];
+      popups = [];
+      addPopup(canvasEl.width / 2, canvasEl.height / 2, "✨ 싹~ 비웠어요!", "#38bdf8");
+      playBeep(660, 0.08, "sine");
+      setTimeout(() => playBeep(990, 0.14, "sine"), 70);
+    }
+
+    // =========================================================
+    // 8. MediaPipe Hands 설정 (손 인식)
+    // =========================================================
+    const hands = new Hands({
+      locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/${file}`
+    });
+
+    hands.setOptions({
+      maxNumHands: 1,
+      modelComplexity: 0,
+      minDetectionConfidence: 0.5,
+      minTrackingConfidence: 0.5
+    });
+
+    hands.onResults((results) => {
+      // 1) 카메라 영상을 거울처럼 좌우반전해서 캔버스에 그리기
+      ctx.save();
+      ctx.scale(-1, 1);
+      ctx.drawImage(results.image, -canvasEl.width, 0, canvasEl.width, canvasEl.height);
+      ctx.restore();
+
+      // 2) 검지 손가락 끝(8번 랜드마크) 좌표 계산
+      if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+        const landmarks = results.multiHandLandmarks[0];
+        const tip = landmarks[8];
+        // 화면이 좌우반전이므로 x좌표도 (1 - tip.x)로 뒤집어서 계산!
+        fingerPos = {
+          x: (1 - tip.x) * canvasEl.width,
+          y: tip.y * canvasEl.height
+        };
+
+        // 왼손바닥으로 왼쪽 -> 오른쪽 쓸기(스와이프) 감지
+        // MediaPipe는 원본(거울 전) 기준이므로 거울 화면에서 왼손은 보통 "Left"로 인식됩니다.
+        const handedness = results.multiHandedness && results.multiHandedness[0];
+        const isLeftHand = handedness && handedness.label === "Left";
+
+        if (gameState === "playing" && isLeftHand) {
+          // 손목(0번)과 중지 뿌리(9번)의 중간 지점을 손바닥 중심으로 사용
+          const palmX = (1 - (landmarks[0].x + landmarks[9].x) / 2) * canvasEl.width;
+          const now = performance.now();
+
+          if (now >= swipeCooldown) {
+            // 쓸기 시작점 기록: 아직 시작점이 없거나 화면 왼쪽(40% 이내)에서 다시 시작할 때
+            if (swipeStartX === null || palmX < swipeStartX) {
+              swipeStartX = palmX;
+              swipeStartTime = now;
+            } else {
+              const movedX = palmX - swipeStartX;
+              const elapsed = now - swipeStartTime;
+
+              // 0.8초 이내에 왼쪽(40% 이내)에서 오른쪽으로 SWIPE_DIST 이상 이동하면 초기화!
+              if (swipeStartX < canvasEl.width * 0.4 && movedX >= SWIPE_DIST && elapsed < 800) {
+                clearScreenBySwipe();
+                swipeStartX = null;
+                swipeCooldown = now + 1000; // 1초 동안 중복 실행 방지
+              } else if (elapsed >= 800) {
+                // 너무 천천히 움직이면 현재 위치에서 다시 시작
+                swipeStartX = palmX;
+                swipeStartTime = now;
+              }
+            }
+          }
+        } else {
+          swipeStartX = null;
+        }
+      } else {
+        fingerPos = null;
+        swipeStartX = null;
+      }
+
+      // 3) 게임 로직 업데이트 및 화면 그리기
+      updateAndDrawGame();
+    });
+
+    // =========================================================
+    // 9. 매 프레임마다 게임 상태를 계산하고 그리는 함수
+    // =========================================================
+    function updateAndDrawGame() {
+      const now = performance.now();
+      // 지난 프레임과 지금 사이의 시간 차이(초). 처음이나 너무 길어지면 안전하게 보정
+      let dt = lastFrameTime ? (now - lastFrameTime) / 1000 : 0.016;
+      if (dt > 0.1) dt = 0.016;
+      lastFrameTime = now;
+
+      // 게임 중일 때만 시간 감소, 아이템 생성, 이동, 충돌 검사
+      if (gameState === "playing") {
+        timeLeft -= dt;
+        if (timeLeft <= 0) {
+          timeLeft = 0;
+          endGame();
+        }
+
+        // 지난 시간 비율 (0.0 -> 1.0)을 이용해 속도 점점 빠르게 (처음의 1배 -> 1.8배)
+        const progress = 1 - (timeLeft / GAME_TIME);
+        const speedMultiplier = 1 + progress * (MAX_SPEED_MULT - 1);
+        const currentSpeed = SPEED * speedMultiplier * (dt * 60);
+
+        // 일정 시간(SPAWN)마다 아이템 생성
+        spawnTimer += dt;
+        if (spawnTimer >= SPAWN) {
+          spawnTimer -= SPAWN;
+          spawnItem();
+        }
+
+        // 아이템 이동 및 손가락 충돌 검사
+        for (let i = items.length - 1; i >= 0; i--) {
+          const item = items[i];
+          item.y += currentSpeed;
+
+          // 손가락 끝이 화면에 있을 때 거리 계산
+          if (fingerPos) {
+            const dx = item.x - fingerPos.x;
+            const dy = item.y - fingerPos.y;
+            const dist = Math.hypot(dx, dy);
+
+            // 거리가 45 이하이면 닿은 것!
+            if (dist <= HIT_DIST) {
+              if (item.type === "bad") {
+                score -= 1;
+                playBeep(180, 0.18, "sawtooth"); // 폭탄: 낮은 소리
+                addPopup(item.x, item.y, "-1", "#f87171");
+              } else if (item.type === "fruit") {
+                if (targetFruit && item.word === targetFruit.word) {
+                  // 미션 과일을 잡았을 때!
+                  score += FRUIT_SCORE;
+                  playClapSound(); // 0.5초 박수 소리!
+                  speakWord(item.word); // 해당 과일의 영어 이름 말하기!
+                  addPopup(item.x, item.y, `+${FRUIT_SCORE} 👏 ${item.word}!`, "#4ade80");
+                } else {
+                  // 미션이 아닌 다른 과일을 잡았을 때
+                  playBeep(320, 0.12, "triangle");
+                  addPopup(item.x, item.y, `아님! (${item.word})`, "#cbd5e1");
+                }
+              } else {
+                score += 1;
+                playBeep(880, 0.12, "sine"); // 새우깡: 높은 소리
+                addPopup(item.x, item.y, "+1", "#fde047");
+              }
+              items.splice(i, 1); // 닿은 아이템 제거
+              continue;
+            }
+          }
+
+          // 화면 아래로 벗어난 아이템 제거
+          if (item.y > canvasEl.height + 50) {
+            items.splice(i, 1);
+          }
+        }
+      }
+
+      // 1) 떨어지는 아이템 그리기
+      ctx.font = "48px serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      for (const item of items) {
+        ctx.fillText(item.emoji, item.x, item.y);
+      }
+
+      // 2) 검지 손가락 끝을 따라다니는 노란 점 그리기
+      if (fingerPos) {
+        ctx.beginPath();
+        ctx.arc(fingerPos.x, fingerPos.y, 16, 0, Math.PI * 2);
+        ctx.fillStyle = "#fde047"; // 노란색
+        ctx.fill();
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = "#ffffff"; // 흰색 테두리
+        ctx.stroke();
+      }
+
+      // 3) 떠오르는 "+1", "-1" 글자 그리기
+      for (let i = popups.length - 1; i >= 0; i--) {
+        const p = popups[i];
+        p.life -= dt;
+        p.y -= 50 * dt; // 위로 스르륵 올라감
+
+        if (p.life <= 0) {
+          popups.splice(i, 1);
+          continue;
+        }
+
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
+        ctx.font = "900 34px sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = "rgba(0,0,0,0.8)";
+        ctx.strokeText(p.text, p.x, p.y);
+        ctx.fillStyle = p.color;
+        ctx.fillText(p.text, p.x, p.y);
+        ctx.restore();
+      }
+
+      // 4) 게임 중일 때 왼쪽 위 점수 & 오른쪽 위 남은 시간 표시
+      if (gameState === "playing") {
+        // 글자 배경 그림자 설정
+        ctx.font = "900 32px sans-serif";
+        ctx.textBaseline = "top";
+        ctx.lineWidth = 5;
+        ctx.strokeStyle = "rgba(0, 0, 0, 0.7)";
+        ctx.fillStyle = "#ffffff";
+
+        // 왼쪽 위: 점수
+        ctx.textAlign = "left";
+        const scoreStr = `점수 ${score}`;
+        ctx.strokeText(scoreStr, 20, 18);
+        ctx.fillText(scoreStr, 20, 18);
+
+        // 오른쪽 위: 남은 시간
+        ctx.textAlign = "right";
+        const timeStr = `⏱ ${Math.ceil(timeLeft)}`;
+        ctx.fillStyle = timeLeft <= 5 ? "#f87171" : "#fde047"; // 5초 남으면 빨간색
+        ctx.strokeText(timeStr, canvasEl.width - 20, 18);
+        ctx.fillText(timeStr, canvasEl.width - 20, 18);
+
+        // 상단 중앙: 이번 게임 미션 과일 표시
+        if (targetFruit) {
+          ctx.textAlign = "center";
+          ctx.font = "900 26px sans-serif";
+          ctx.fillStyle = "#4ade80";
+          const missionStr = `미션: ${targetFruit.emoji} ${targetFruit.word}`;
+          ctx.strokeText(missionStr, canvasEl.width / 2, 20);
+          ctx.fillText(missionStr, canvasEl.width / 2, 20);
+        }
+      }
+    }
+
+    // =========================================================
+    // 10. 웹캠 시작하기 (카메라 권한이 없으면 에러 안내 표시)
+    // =========================================================
+    const camera = new Camera(videoEl, {
+      onFrame: async () => {
+        await hands.send({ image: videoEl });
+      },
+      width: 640,
+      height: 480
+    });
+
+    camera.start().catch(() => {
+      // 카메라를 켤 수 없을 때 안내 화면 표시
+      startScreen.classList.add("hidden");
+      errorScreen.classList.remove("hidden");
+    });
+  </script>
+</body>
+</html>
